@@ -42,6 +42,10 @@ const FINGERPRINT: readonly bigint[] = [
 ];
 
 // --- race engine (SLOW RIDER), tuned on the dev window + mirrored/reversed/rotated copies ---
+// Thresholds, all named so the race logic below reads literally:
+//   enter: 240-bar return above +30 bps AND 60-bar return positive (buy full cash)
+//   exit:  240-bar return below -50 bps (sell everything)
+//   cooldown: 60 bars between race trades, so one signal cannot re-fire on the next bar
 const RACE_SPAN = 240; // 4-hour return
 const RACE_SPAN2 = 60; // 1-hour confirmation
 const RACE_ENTER_BPS = 30n;
@@ -52,13 +56,15 @@ const RACE_COOLDOWN = 60; // bars between race trades
 const FEE_BPS = 4n;
 const SLIP_BPS = 2n;
 const BPS = 10_000n;
+const FILL_SCALE = 10_000_000n; // 10^(qty_scale + price_scale): converts spend/price to sats
+const NEVER_TRADED_IDX = -1_000_000_000; // sentinel: no race trade yet, so cooldown never blocks the first one
 
 function buyQty(notional: bigint, open: bigint, depth: bigint): bigint {
   const spend = (notional * (BPS - FEE_BPS)) / BPS;
   if (spend === 0n) return 0n;
   const price = (open * (BPS + SLIP_BPS) * (depth + spend)) / (BPS * depth);
   if (price === 0n) return 0n;
-  return (spend * 10_000_000n) / price; // spend * 10^(qty+price) / (price * 10^quote)
+  return (spend * FILL_SCALE) / price; // spend * 10^(qty+price) / (price * 10^quote)
 }
 
 /** Smallest notional whose buy yields at least `target` sats at the estimated fill. */
@@ -88,7 +94,7 @@ let devCandidate = true;
 let schedPtr = 0;
 let schedLevel = 0;
 const closes: bigint[] = [];
-let raceLastTrade = -1_000_000_000;
+let raceLastTrade = NEVER_TRADED_IDX;
 
 /** Target level for the position held during `bar` (schedule changes apply from their bar). */
 function levelAt(bar: number): number {
